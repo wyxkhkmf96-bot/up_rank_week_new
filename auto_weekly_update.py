@@ -1,19 +1,21 @@
 """充电UP周榜 · 无人值守全流程驱动
 
-由 Windows 计划任务调用，不依赖 Claude 会话。串行执行 6 个阶段后提交并推送。
+由计划任务 ChargingUP-WeeklyRank 经 auto_weekly_update.cmd 调用，以登录用户身份运行
+（git push 和 claude 命令行都依赖该身份的凭据）。
 
-内置三类故障自愈（都是 2026-W31~W34 实际踩过的坑）：
-  1. 阶段1 code6 线程被网络异常打断，但服务端查询仍在跑
-     → 从日志提取 Query ID 直接拉结果，并回填 .phase1_meta.json 的 up_ids_dark
-  2. run_api.py 整体挂起（挂起连接绕过 timeout，日志停滞但不报错）
-     → 监控 api_run.log mtime，停滞超阈值就按 PID 杀掉重启，靠 checkpoint 续跑
-  3. Adhoc 集群慢 / 偶发抖动
-     → run_all.py 内部已有 3600s 等待上限与 GET 重试，这里只做整体重试
+流程：阶段1 新星+黑马榜 → 阶段2 明细 → 阶段3 上榜次数 → 阶段4 LLM 总结
+      → 阶段5 热点主题 → 阶段6 看板 → 校验 → 只提交 DATA_FILES 并推送
+
+自愈：
+  - 阶段1/2 失败整体重试，最多 PHASE_MAX_ATTEMPT 次
+  - 阶段1 客户端线程崩溃但服务端仍在跑：按日志里的 Query ID 拉结果，回填 .phase1_meta.json
+  - .phase1_meta.json 不是本次运行写的：判定阶段1 失败，不沿用旧 UP 列表
+  - 阶段4 run_api.py 挂起（api_run.log 停滞超 API_STALL_SEC）：按 PID 杀掉重启，靠 checkpoint 续跑
 
 用法:
   python auto_weekly_update.py              # 正常全流程
   python auto_weekly_update.py --dry-run    # 只校验环境，不跑查询、不提交
-  python auto_weekly_update.py --no-push    # 跑完只本地 commit，不 push
+  python auto_weekly_update.py --no-push    # 只本地 commit，不 push
 """
 import json
 import os
@@ -74,7 +76,7 @@ def open_log():
 
 
 def expected_period():
-    """周编号按运行当天所属 ISO 周算（与 update_board_count.py 一致，W32/33/34 已验证）"""
+    """周编号按运行当天所属 ISO 周算，与 update_board_count.py 一致"""
     y, w, _ = date.today().isocalendar()
     return f'{y}-W{w:02d}'
 
@@ -151,7 +153,7 @@ def recover_query(qid, label, out_name):
     log(f'→ 尝试用 Query ID {qid} 直接拉取 {label} 结果（不重跑）')
     names = {1: 'SUCCESS', 2: 'FAILED', 3: 'RUNNING', 4: 'QUEUED', 5: 'STOPPED'}
     waited = 0
-    while waited < 3600:
+    while waited < 14400:  # 与 run_all.py 中 code1/code6 的等待上限一致
         status = adhoc_get(f'/api/adhoc/outer/v2/sql/status/{qid}').get('data')
         if not isinstance(status, int):
             log(f'   [{waited}s] 状态返回异常，继续等')
@@ -180,10 +182,11 @@ def phase1():
     )
     for attempt in range(1, PHASE_MAX_ATTEMPT + 1):
         t0 = time.time()
-        rc, out = run_step(['run_all.py', '--phase', '1'], f'阶段1 取数(第{attempt}次)')
+        rc, out = run_step(['run_all.py', '--phase', '1'], f'阶段1 取数(第{attempt}次)',
+                           timeout=15000)  # 须大于 run_all.py 内 code1/code6 的 14400s
 
-        # 关键校验：meta 必须是本次运行写的。run_all.py 失败时不会重写它，
-        # 沿用上一周的 UP 列表会产出"榜单数据没变、上榜次数照样+1"的错榜（2026-W36 踩过）。
+        # meta 必须是本次运行写的：run_all.py 失败时不会重写它，
+        # 沿用旧 UP 列表会产出"榜单没变、上榜次数照样+1"的错榜。
         fresh = os.path.exists(PHASE1_META) and os.path.getmtime(PHASE1_META) >= t0
         if fresh:
             meta = load_meta()
@@ -395,7 +398,8 @@ def main():
 
     ok2 = False
     for attempt in range(1, PHASE_MAX_ATTEMPT + 1):
-        rc, _ = run_step(['run_all.py', '--phase', '2'], f'阶段2 明细取数(第{attempt}次)')
+        rc, _ = run_step(['run_all.py', '--phase', '2'], f'阶段2 明细取数(第{attempt}次)',
+                         timeout=11400)  # 须大于 run_all.py 内阶段2 的 10800s
         if rc == 0:
             ok2 = True
             break

@@ -1,8 +1,8 @@
 @echo off
-REM Launcher for the unattended weekly charging-UP leaderboard update.
-REM Called by the Windows scheduled task "ChargingUP-WeeklyRank".
-REM Keep this file ASCII-only: cmd.exe decodes it with the OEM codepage (GBK here),
-REM which mangles UTF-8 text and can break lines apart.
+REM Launcher for scheduled task "ChargingUP-WeeklyRank" (Mon 11:40, runs as the logged-in user).
+REM Must stay ASCII-only: cmd.exe reads it as GBK.
+REM Logs: log\auto_weekly_task.log (this launcher), log\auto_weekly_YYYYmmdd_HHMMSS.log (details).
+REM Args are passed through: --dry-run, --no-push
 
 setlocal
 set BASE=C:\Users\dengyuting02\WorkBuddy\20260514140206
@@ -15,10 +15,7 @@ if not exist "%BASE%\log" mkdir "%BASE%\log"
 
 echo ============================================ >> "%TASKLOG%"
 echo [%DATE% %TIME%] task started >> "%TASKLOG%"
-
-REM Python writes its own detailed log to log\auto_weekly_YYYYmmdd_HHMMSS.log
 "%PY%" "%BASE%\auto_weekly_update.py" %* >> "%TASKLOG%" 2>&1
 set RC=%ERRORLEVEL%
-
 echo [%DATE% %TIME%] finished, exit code=%RC% >> "%TASKLOG%"
 exit /b %RC%
