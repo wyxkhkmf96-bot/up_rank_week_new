@@ -25,12 +25,12 @@ vv_daily AS (
         a.up_id,
         a.log_date AS dt,
         SUM(a.vv) AS daily_vv
-    FROM b_dws.dws_flow_cnsm_content_consume_wide_1d_d a  -- 原表权限回收，2026-11-16 切换
+    FROM b_dwb.dwb_ctnt_arch_play_detail_visable_time_i_d a  -- 2026-12-08 切换：dws_flow 宽表扫描量超 5TB 阈值
     INNER JOIN b_ods.ods_db2824_t_archive_a_hr b
         ON a.avid = b.aid
         AND a.up_id = b.mid
     WHERE a.log_date BETWEEN b_current_datedelta('-30') AND b_current_datedelta('-1')
-          AND a.pid_type = 'pink7'  -- 仅移动端
+          AND a.pid IN (11, 12, 13, 32, 10053, 1110, 2110)  -- 粉7端口径（pid 白名单）
           AND b.log_date = b_current_datedelta('-1')
           AND b.log_hour = '23'
           AND a.up_id IN ({IN_CLAUSE})

@@ -1,27 +1,32 @@
 """
 Step 3: UP 热点主题（增量版）
 读取 up_summaries.json + result_code1_up_rank.json
-拼接所有有效总结后调一次 API，输出 hot_topics.json
+拼接所有有效总结后调一次 LLM，输出 hot_topics.json
 
 判断重跑条件：
 1. hot_topics.json 不存在
 2. 所有 UP summary 拼接后的 hash 与上次不同
 3. prompt_version 变了
 4. 命令行带 --force
+
+失败时保留旧 hot_topics.json 不覆盖，并以退出码 1 结束，避免上游把旧热点当成本周结果。
 """
 import json
-import requests
 import os
 import sys
 import hashlib
 from datetime import datetime
+
+from llm_client import call_llm
 
 BASE = r'C:\Users\dengyuting02\WorkBuddy\20260514140206'
 JSON_IN = os.path.join(BASE, 'up_summaries.json')
 UP_RANK = os.path.join(BASE, 'result_code1_up_rank.json')
 JSON_OUT = os.path.join(BASE, 'hot_topics.json')
 
-PROMPT_VERSION = 'v1'
+# v3（2026-12-09）：改走 claude 命令行（llm_client.py），无输入长度限制，恢复单次调用。
+# v2 的分批 map-reduce 只是为了绕开 bxk 接口超过约 4400 字符返回自我介绍的问题。
+PROMPT_VERSION = 'v3'
 FORCE = '--force' in sys.argv
 
 
@@ -62,13 +67,14 @@ def main():
             old_hash = old_meta.get('input_hash', '')
             old_ver = old_meta.get('prompt_version', '')
             if old_hash == input_hash and old_ver == PROMPT_VERSION:
-                print(f'输入未变（hash 一致），跳过 API 调用')
-                return
-            print(f'输入变了：old_hash={old_hash[:10]}..., new_hash={input_hash[:10]}...')
+                print('输入未变（hash 一致），跳过 LLM 调用')
+                return 0
+            print(f'输入变了：old_hash={old_hash[:10]}..., new_hash={input_hash[:10]}..., '
+                  f'prompt_version {old_ver} → {PROMPT_VERSION}')
         except Exception:
             pass
 
-    HOT_PROMPT = f'''你是B站内容分析师。以下是本周{total}位充电新星UP主的内容总结：
+    hot_prompt = f'''以下是本周{total}位充电新星UP主的内容总结：
 
 {all_text}
 
@@ -77,56 +83,43 @@ def main():
 
 ## 输出要求
 1. 输出3-5个热点主题（根据聚集程度动态决定数量，不要凑数）
-2. 每个主题需要有至少2个UP作为支撑
+2. 每个主题需要有至少2个UP作为支撑，代表UP必须是上面列表里出现过的UP名
 3. 主题之间不能重叠，要有明显差异
 4. 语气像运营周报，简洁有力
 5. 不要出现"根据数据""通过分析"等生硬表述
 
-## 输出格式（严格遵守，每个主题一段，用---分隔）
+## 输出格式（严格遵守，每个主题一段，用---分隔，不要加任何开场白或结尾语）
 🔥 主题名称（5字以内）
 代表UP：UP名1、UP名2、UP名3
 趋势描述：一句话说明这个主题的内容特征和为什么是热点（30字以内）
 ---
 🔥 ...（后续主题同格式）'''
 
-    print('调用API生成热点总结...')
-    try:
-        resp = requests.post(
-            'http://bxk.bilibili.co/api/bxk/private_chat',
-            headers={'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'Mozilla/5.0'},
-            json={'kid': '1081', 'query': HOT_PROMPT, 'chat_mod': 'bot'},
-            timeout=120,
-        )
-        obj = resp.json()
-        if obj.get('code') == 0:
-            data = obj.get('data', {})
-            answer = data.get('answer', '').strip() if isinstance(data, dict) else ''
-            if answer:
-                out = {
-                    '_meta': {
-                        'prompt_version': PROMPT_VERSION,
-                        'input_hash': input_hash,
-                        'total_ups': total,
-                        'updated_at': datetime.now().isoformat(timespec='seconds'),
-                    },
-                    'hot_topics': answer,
-                    # 兼容字段：旧 build_dashboard.py 直接读 generated_at
-                    'generated_at': datetime.now().isoformat(timespec='seconds'),
-                }
-                with open(JSON_OUT, 'w', encoding='utf-8') as f:
-                    json.dump(out, f, ensure_ascii=False, indent=2)
-                print(f'\n✓ 热点总结已保存: {JSON_OUT}')
-                print('\n--- 预览 ---')
-                print(answer)
-            else:
-                print(f'[错误] answer为空, obj={obj}')
-        else:
-            print(f'[API错误] code={obj.get("code")} msg={obj.get("msg")}')
-    except Exception as e:
-        print(f'[异常] {e}')
-        import traceback
-        traceback.print_exc()
+    print(f'调用LLM生成热点总结（prompt {len(hot_prompt)} 字符）...')
+    ok, answer = call_llm(hot_prompt, system='你是B站内容分析师，只输出分析结果正文。')
+    if not ok:
+        print(f'[错误] LLM 调用失败，保留旧 hot_topics.json 不覆盖: {answer}')
+        return 1
+
+    now = datetime.now().isoformat(timespec='seconds')
+    out = {
+        '_meta': {
+            'prompt_version': PROMPT_VERSION,
+            'input_hash': input_hash,
+            'total_ups': total,
+            'updated_at': now,
+        },
+        'hot_topics': answer,
+        # 兼容字段：旧 build_dashboard.py 直接读 generated_at
+        'generated_at': now,
+    }
+    with open(JSON_OUT, 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+    print(f'\n✓ 热点总结已保存: {JSON_OUT}')
+    print('\n--- 预览 ---')
+    print(answer)
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -9,7 +9,7 @@ arch_info AS (
     SELECT
         a.avid,
         a.up_id,
-        a.uname,
+        a.up_name AS uname,  -- 宽表字段名为 up_name
         a.title,
         a.pubtime,
         a.tid_name,
@@ -20,7 +20,7 @@ arch_info AS (
             WHEN b.avid IS NOT NULL AND a.is_charging_pay = 0 THEN '抢先看(已到期转免费)'
             ELSE '充电稿件'
         END AS arch_type
-    FROM b_dim.dim_ctnt_arch_business_tag_info_d a
+    FROM b_dwb.dwb_ctnt_arch_basic_arch_wide_a_d a
     LEFT JOIN premiere_avids b ON a.avid = b.avid
     WHERE a.log_date = b_current_datedelta('-1')
       and a.state = 0

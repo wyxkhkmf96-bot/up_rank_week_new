@@ -28,7 +28,7 @@ SELECT
     ) AS `充电渗透率`,
     COUNT(DISTINCT a.up_id) AS `近30日总UP主数`,
     COUNT(DISTINCT CASE WHEN a.is_charging_pay = 1 OR b.avid IS NOT NULL THEN a.up_id ELSE NULL END) AS `近30日有充电的UP主数`
-FROM b_dim.dim_ctnt_arch_business_tag_info_d a
+FROM b_dwb.dwb_ctnt_arch_basic_arch_wide_a_d a
 LEFT JOIN premiere_avids b ON a.avid = b.avid
 LEFT JOIN up_info u ON a.up_id = u.up_id
 WHERE a.log_date = b_current_datedelta('-1')

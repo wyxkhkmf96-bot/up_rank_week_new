@@ -24,7 +24,7 @@ charge_video_list AS (
         a.aid AS avid,
         b.pubtime
     FROM b_ods.ods_db2824_t_archive_a_hr a
-    JOIN b_dim.dim_ctnt_arch_business_tag_info_d b
+    JOIN b_dwb.dwb_ctnt_arch_basic_arch_wide_a_d b
         ON a.aid = b.avid
     WHERE a.log_date = b_current_datedelta('-1')
       AND a.log_hour = '23'
@@ -39,7 +39,7 @@ up_first_charge AS (
         a.mid AS up_id,
         MIN(DATE(b.first_pub_time)) AS first_charge_date
     FROM b_ods.ods_db2824_t_archive_a_hr a
-    JOIN b_dim.dim_ctnt_arch_business_tag_info_d b
+    JOIN b_dwb.dwb_ctnt_arch_basic_arch_wide_a_d b
         ON a.aid = b.avid
     WHERE a.log_date = b_current_datedelta('-1') AND a.log_hour = '23'
       AND b.log_date = b_current_datedelta('-1')
@@ -53,9 +53,10 @@ vv_recent_30d AS (
         up_id,
         avid,
         SUM(vv) AS vv
-    FROM b_dws.dws_flow_cnsm_content_consume_wide_1d_d  -- 原表权限回收，2026-11-16 切换
+    FROM b_dwb.dwb_ctnt_arch_play_detail_visable_time_i_d  -- 2026-12-08 切换：dws_flow 宽表扫描量超 5TB 阈值
     WHERE log_date BETWEEN b_current_datedelta('-30') AND b_current_datedelta('-1')
-      AND pid_type = 'pink7'  -- 仅移动端
+      AND pid IN (11, 12, 13, 32, 10053, 1110, 2110)  -- 粉7端口径（pid 白名单）
+      AND avid IN (SELECT avid FROM charge_video_list)  -- 先只保留充电稿件再聚合
     GROUP BY 1,2
 ),
 
@@ -67,6 +68,7 @@ uv_recent_30d AS (
         SUM(play_buvid_uv) AS play_uv
     FROM b_dwb.dwb_ctnt_arch_play_avid_vv_vt_i_d
     WHERE log_date BETWEEN b_current_datedelta('-30') AND b_current_datedelta('-1')
+      AND avid IN (SELECT avid FROM charge_video_list)  -- 先只保留充电稿件再聚合
     GROUP BY 1
 ),
 

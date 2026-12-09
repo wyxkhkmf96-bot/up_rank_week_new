@@ -19,13 +19,14 @@ JSON 格式：
 }
 """
 import json
-import requests
 import time
 import os
 import sys
 import hashlib
 from collections import defaultdict
 from datetime import datetime
+
+from llm_client import call_llm
 
 BASE = r'C:\Users\dengyuting02\WorkBuddy\20260514140206'
 LOG_FILE = os.path.join(BASE, 'api_run.log')
@@ -35,8 +36,7 @@ ARCH = os.path.join(BASE, 'result_code3_arch_charge.json')
 
 PROMPT_VERSION = 'v1'
 FORCE = '--force' in sys.argv
-MAX_RETRIES = 3       # 单个UP的API调用最多尝试次数（含首次）
-RETRY_DELAY = 2       # 重试基础间隔（秒），按次数递增：2s、4s
+MAX_RETRIES = 3       # 单个UP的LLM调用最多尝试次数（含首次）
 
 class Tee:
     def __init__(self, path):
@@ -104,27 +104,10 @@ def call_api(up_name, videos):
         video_list.append(f'{title} | {tid}/{sub} | {tag} | {asr_short}')
     video_str = '\n'.join(video_list)
     prompt = PROMPT_BASE.format(up_name=up_name, vid_cnt=len(videos), video_list=video_str)
-    last_err = '[异常] 未知错误'
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            resp = requests.post(
-                'http://bxk.bilibili.co/api/bxk/private_chat',
-                headers={'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'Mozilla/5.0'},
-                json={'kid': '1081', 'query': prompt, 'chat_mod': 'bot'},
-                timeout=60,
-            )
-            obj = resp.json()
-            if obj.get('code') == 0:
-                data = obj.get('data', {})
-                answer = data.get('answer', '') if isinstance(data, dict) else ''
-                if answer:
-                    return answer.strip()
-            last_err = f'[API错误] code={obj.get("code")} msg={obj.get("msg")}'
-        except Exception as e:
-            last_err = f'[异常] {e}'
-        if attempt < MAX_RETRIES:
-            time.sleep(RETRY_DELAY * attempt)
-    return last_err
+    # 2026-12-09 起改走 claude 命令行（见 llm_client.py），不再用 bxk 接口
+    # timeout 须小于 auto_weekly_update.py 的 API_STALL_SEC(240s)，否则单次卡住会被看门狗误杀
+    ok, text = call_llm(prompt, timeout=180, max_retries=MAX_RETRIES)
+    return text
 
 
 def load_old():

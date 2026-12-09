@@ -118,7 +118,12 @@ def submit_and_wait(label, sql, output_path, timeout=10800, phase_info=None):
     if resp.get('code') != 200:
         print(f'  ✗ [{label}] 提交失败: {json.dumps(resp, ensure_ascii=False)}', file=sys.stderr)
         return None
-    query_id = resp['data']['queryId']
+    data = resp.get('data')
+    if not isinstance(data, dict) or 'queryId' not in data:
+        # 2026-12-07: 平台拒绝时也可能返回 code=200 但 data 无 queryId，原写法 KeyError 打死线程
+        print(f'  ✗ [{label}] 提交返回缺少 queryId: {json.dumps(resp, ensure_ascii=False)[:500]}', file=sys.stderr)
+        return None
+    query_id = data['queryId']
     print(f'  → [{label}] Query ID: {query_id}', file=sys.stderr)
     elapsed = 0
     last_status = None
